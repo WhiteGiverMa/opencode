@@ -11,7 +11,7 @@ import type { GroupKind } from "./grouping/session"
 
 export type PendingAction = "steer" | "queue" | "cancel"
 
-export const context = createContext<{
+export type RenderContext = {
   /** Content width: terminal width minus vertical tabs, sidebar, and padding. */
   width: number
   /** Shared reactive terminal size for transcript rows. */
@@ -46,7 +46,10 @@ export const context = createContext<{
   }
   /** Every image and video in the loaded transcript, in order, while the `rich_media` flag is on. */
   media?: () => readonly MediaItem[]
-}>()
+  openSession?: (sessionID: string) => void
+}
+
+export const context = createContext<RenderContext>()
 
 export function use() {
   const ctx = useContext(context)

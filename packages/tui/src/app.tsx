@@ -116,6 +116,7 @@ import { ClientMcp } from "./context/client-mcp"
 import { PanelProvider, usePanel } from "./context/panel"
 import { MediaHost, MediaProvider, useMedia } from "./context/media"
 import { SessionFrame } from "./component/session-frame"
+import { SessionTranscript } from "./routes/session/transcript"
 import { createTuiClipboard } from "./clipboard"
 
 // Stopped while the media viewer is open: it shows one session's media, over that session.
@@ -437,6 +438,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                                                 <PluginProvider
                                                                                   packages={input.packages}
                                                                                   directories={pluginDirectories}
+                                                                                  sessionTranscript={SessionTranscript}
                                                                                 >
                                                                                   <App />
                                                                                 </PluginProvider>
