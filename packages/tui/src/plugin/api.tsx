@@ -20,10 +20,12 @@ import type {
   DialogSelectOptions,
   InlineMathRenderer,
   Page,
+  SettingItem,
   SlotClaim,
   SlotMap,
   SlotPath,
   Toast,
+  ToolDecorator,
   UI,
 } from "@opencode/plugin/tui/context"
 import type { Placement, PlacementKind } from "./structure"
@@ -64,7 +66,7 @@ export type RegisteredSlot = {
 
 const placements = ["prepend", "append", "before", "after", "replace"] as const satisfies readonly PlacementKind[]
 
-export type RegistryKind = "routes" | "slots" | "markdown" | "inlineMath"
+export type RegistryKind = "routes" | "slots" | "markdown" | "inlineMath" | "settings" | "tools"
 
 /** The one name a plugin's inline math renderer registers under. */
 export const INLINE_MATH = "math"
@@ -78,6 +80,8 @@ export type Registry = {
   set(kind: "slots", name: string, claim: RegisteredSlot): void
   set(kind: "markdown", name: string, render: MarkdownCodeBlockRenderer): void
   set(kind: "inlineMath", name: typeof INLINE_MATH, render: InlineMathRenderer): void
+  set(kind: "settings", name: string, setting: SettingItem): void
+  set(kind: "tools", name: string, decorator: ToolDecorator): void
   remove(kind: RegistryKind, name: string): void
   active(): boolean
 }
@@ -277,6 +281,19 @@ export function createPluginContext(input: {
       },
       session: {
         transcript: (input) => createComponent(host.sessionTranscript, input),
+      },
+      settings: {
+        register(setting) {
+          if (input.registry.has("settings", setting.id)) throw new Error(`Setting already registered: ${setting.id}`)
+          input.registry.set("settings", setting.id, setting)
+          return registration("settings", setting.id)
+        },
+      },
+      tools: {
+        decorate(tool, decorator) {
+          input.registry.set("tools", tool, decorator)
+          return registration("tools", tool)
+        },
       },
       tabs: {
         enabled: host.sessionTabs.enabled,

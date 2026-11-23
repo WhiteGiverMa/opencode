@@ -12,7 +12,7 @@ import { RouteContext } from "../context/route"
 import { useTheme } from "../context/theme"
 import { Locale } from "../util/locale"
 import { projectName } from "../util/project"
-import { DialogConfig, settingID, settings } from "./dialog-config"
+import { DialogConfig, settingID, settings, type PluginSettingEntry } from "./dialog-config"
 
 function isSuggestedPaletteCommand(command: KeymapCommand) {
   const suggested = command.suggested
@@ -21,7 +21,7 @@ function isSuggestedPaletteCommand(command: KeymapCommand) {
   return false
 }
 
-export function CommandPaletteDialog() {
+export function CommandPaletteDialog(props: { pluginSettings?: () => ReadonlyArray<PluginSettingEntry> } = {}) {
   const commands = Keymap.useCommands()
   const shortcuts = Keymap.useShortcuts()
   const client = useContext(ClientContext)
@@ -111,20 +111,32 @@ export function CommandPaletteDialog() {
       }
     }),
   )
-  const settingOptions = settings.map((setting) => ({
-    title: setting.title,
-    category: setting.category,
-    searchText: setting.keywords?.join(" "),
-    searchFooter: `Settings · ${setting.category}`,
-    value: `setting:${settingID(setting)}`,
-    onSelect: (dialog: DialogContext) => {
-      dialog.replace(() => <DialogConfig current={settingID(setting)} />)
-    },
-  }))
+  const settingOptions = createMemo(() => [
+    ...settings.map((setting) => ({
+      title: setting.title,
+      category: setting.category,
+      searchText: setting.keywords?.join(" "),
+      searchFooter: `Settings · ${setting.category}`,
+      value: `setting:${settingID(setting)}`,
+      onSelect: (dialog: DialogContext) => {
+        dialog.replace(() => <DialogConfig current={settingID(setting)} pluginSettings={props.pluginSettings} />)
+      },
+    })),
+    ...(props.pluginSettings?.() ?? []).map(({ pluginID, item }) => ({
+      title: item.title,
+      category: item.category,
+      searchText: item.keywords?.join(" "),
+      searchFooter: `Settings · ${item.category}`,
+      value: `setting:${pluginID}:${item.id}`,
+      onSelect: (dialog: DialogContext) => {
+        dialog.replace(() => <DialogConfig current={`${pluginID}:${item.id}`} pluginSettings={props.pluginSettings} />)
+      },
+    })),
+  ])
 
   let ref: DialogSelectRef<string>
   const list = () => {
-    if (filter() || ref?.filter) return [...sessionOptions(), ...options(), ...settingOptions]
+    if (filter() || ref?.filter) return [...sessionOptions(), ...options(), ...settingOptions()]
     return [
       ...options()
         .filter((option) => option.suggested)
