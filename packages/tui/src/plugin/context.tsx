@@ -16,7 +16,7 @@ import {
 import path from "path"
 import { stat } from "fs/promises"
 import { fileURLToPath } from "url"
-import type { InlineMathRenderer, Page, SettingItem, ToolDecorator, UI } from "@opencode/plugin/tui/context"
+import type { DecoratableTool, InlineMathRenderer, Page, SettingItem, ToolDecorator, UI } from "@opencode/plugin/tui/context"
 import { Host } from "@opencode/plugin/host"
 import { resolveSlots, type Claim } from "./structure"
 import { createStore, produce, reconcile as reconcileStore, unwrap } from "solid-js/store"
@@ -33,7 +33,7 @@ import {
   usePluginHost,
   type Dispose,
   type RegisteredSlot,
-  type RegistryKind,
+  type RegisteredToolDecorator,
   type SlotRender,
 } from "./api"
 import { createSourceWatcher } from "./watch"
@@ -73,9 +73,13 @@ type Value = {
   /** The inline math renderer of the last active plugin that registered one. */
   readonly inlineMath: () => InlineMathRenderer | undefined
   readonly settings: () => ReadonlyArray<{ readonly pluginID: string; readonly item: SettingItem }>
-  readonly toolDecorator: (tool: string) => ToolDecorator | undefined
+  readonly toolDecorator: (tool: DecoratableTool) => ToolDecorator | undefined
   readonly activate: (id: string) => Promise<boolean>
   readonly deactivate: (id: string) => Promise<boolean>
+}
+
+type RegisteredTool = RegisteredToolDecorator & {
+  readonly order: number
 }
 
 type Registration = {
@@ -90,7 +94,7 @@ type Registration = {
   markdown: Record<string, MarkdownCodeBlockRenderer>
   inlineMath: Record<string, InlineMathRenderer>
   settings: Record<string, SettingItem>
-  tools: Record<string, ToolDecorator>
+  tools: Record<string, RegisteredTool>
   cleanups: Dispose[]
 }
 
@@ -132,6 +136,7 @@ export function PluginProvider(
   // events do not repeatedly tear down and restore the last good generation.
   const setupFailures = new Map<string, { version: string; options: Registration["options"]; error: string }>()
   let operationID = 0
+  let toolOrder = 0
   const trace: Trace = (stage, tags, task) => {
     const id = ++operationID
     const started = Date.now()
@@ -172,13 +177,17 @@ export function PluginProvider(
       registration.active ? Object.values(registration.settings).map((item) => ({ pluginID, item })) : [],
     ),
   )
-  const toolDecorators = createMemo(() =>
-    Object.fromEntries(
-      Object.values(store.registrations).flatMap((registration) =>
-        registration.active ? Object.entries(registration.tools) : [],
-      ),
-    ),
-  )
+  const toolDecorators = createMemo(() => {
+    const winners: Partial<Record<DecoratableTool, RegisteredTool>> = {}
+    for (const registration of Object.values(store.registrations)) {
+      if (!registration.active) continue
+      for (const entry of Object.values(registration.tools)) {
+        const current = winners[entry.tool]
+        if (!current || entry.order > current.order) winners[entry.tool] = entry
+      }
+    }
+    return winners
+  })
   const clearContributions = (id: string) => {
     setStore("registrations", id, "routes", reconcileStore({}))
     setStore("registrations", id, "slots", reconcileStore({}))
@@ -196,6 +205,7 @@ export function PluginProvider(
       clearContributions(id)
       setStore("registrations", id, "cleanups", [])
     })
+    let settingUp = true
     const owned: Dispose[] = []
     const context = createPluginContext({
       host,
@@ -204,11 +214,28 @@ export function PluginProvider(
       owned,
       registry: {
         has: (kind, name) => Boolean(store.registrations[id]?.[kind][name]),
-        set: (
-          kind: RegistryKind,
-          name: string,
-          value: Page | RegisteredSlot | MarkdownCodeBlockRenderer | InlineMathRenderer | SettingItem | ToolDecorator,
-        ) => setStore("registrations", id, kind, name, () => value),
+        set(...args) {
+          switch (args[0]) {
+            case "routes":
+              setStore("registrations", id, "routes", args[1], () => args[2])
+              return
+            case "slots":
+              setStore("registrations", id, "slots", args[1], () => args[2])
+              return
+            case "markdown":
+              setStore("registrations", id, "markdown", args[1], () => args[2])
+              return
+            case "inlineMath":
+              setStore("registrations", id, "inlineMath", args[1], () => args[2])
+              return
+            case "settings":
+              setStore("registrations", id, "settings", args[1], () => args[2])
+              return
+            case "tools":
+              setStore("registrations", id, "tools", args[1], () => ({ ...args[2], order: ++toolOrder }))
+              return
+          }
+        },
         remove: (kind, name) =>
           setStore(
             "registrations",
@@ -217,21 +244,25 @@ export function PluginProvider(
               delete registrations[id][kind][name]
             }),
           ),
-        active: () => Boolean(store.registrations[id]?.active),
+        active: () => Boolean(store.registrations[id]?.active || settingUp),
       },
     })
     const cleanup = await trace("setup", { plugin: id, target: item.target }, () =>
       setup(item.plugin, context, owned),
-    ).catch((error) => {
-      clearContributions(id)
-      if (item.target)
-        setupFailures.set(item.target, {
-          version: item.version,
-          options: snapshotOptions(item.options),
-          error: errorMessage(error),
-        })
-      throw error
-    })
+    )
+      .catch((error) => {
+        clearContributions(id)
+        if (item.target)
+          setupFailures.set(item.target, {
+            version: item.version,
+            options: snapshotOptions(item.options),
+            error: errorMessage(error),
+          })
+        throw error
+      })
+      .finally(() => {
+        settingUp = false
+      })
     if (cleanup) owned.push(async () => cleanup())
     if (item.target && sameGeneration(setupFailures.get(item.target), item)) setupFailures.delete(item.target)
     batch(() => {
@@ -651,7 +682,7 @@ export function PluginProvider(
         markdown,
         inlineMath,
         settings,
-        toolDecorator: (tool) => toolDecorators()[tool],
+        toolDecorator: (tool) => toolDecorators()[tool]?.decorator,
         // Manual dialog toggles join the same chain as reconciles so a
         // toggle mid-reload cannot mix registrations across generations.
         activate: (id) => enqueue(() => activate(id)),
